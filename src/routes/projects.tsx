@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Outlet, useRouterState } from "@tanstack/react-router";
 import { AddRepoForm } from "@/components/project-workspace";
 import { RepoRow } from "@/components/repo-row";
 import { SyncControls } from "@/components/sync-controls";
@@ -13,6 +13,7 @@ function ProjectsPage() {
   const projects = useHubStore((state) => state.projects);
   const [query, setQuery] = useState("");
   const [lane, setLane] = useState<"all" | "building" | "issues">("all");
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return projects.filter((project) => {
@@ -24,6 +25,8 @@ function ProjectsPage() {
         .includes(needle);
     });
   }, [lane, projects, query]);
+
+  if (pathname !== "/projects" && pathname !== "/projects/") return <Outlet />;
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-6 md:px-8 md:py-10">
