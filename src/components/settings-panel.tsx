@@ -247,8 +247,39 @@ function Termux() {
   const [command, setCommand] = useState("");
   const [output, setOutput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
 
   const endpoint = "http://127.0.0.1:47831";
+
+  function cancelCopyHold() {
+    if (holdTimer) clearTimeout(holdTimer);
+    holdTimer = undefined;
+  }
+
+  async function copyTerminalOutput() {
+    if (!output) return;
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(output);
+      } else {
+        const textarea = document.createElement("textarea");
+        textarea.value = output;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        const copied = document.execCommand("copy");
+        textarea.remove();
+        if (!copied) throw new Error("Clipboard copy was blocked");
+      }
+
+      setCopyStatus("Copied entire terminal output. Paste it into ChatGPT.");
+    } catch (error) {
+      setCopyStatus("Copy failed: " + (error instanceof Error ? error.message : String(error)));
+    }
+  }
 
   useEffect(() => {
     try {
@@ -372,9 +403,29 @@ function Termux() {
         >
           {busy ? "Executing..." : "Run command"}
         </button>
-        <pre className="mt-4 max-h-96 overflow-auto whitespace-pre-wrap break-words border border-line bg-black p-3 font-mono text-xs text-green-300">
-          {output || "Command output will appear here."}
-        </pre>
+        <div>
+          <pre
+            onPointerDown={() => {
+              cancelCopyHold();
+              holdTimer = setTimeout(() => {
+                holdTimer = undefined;
+                void copyTerminalOutput();
+              }, 2000);
+            }}
+            onPointerUp={cancelCopyHold}
+            onPointerCancel={cancelCopyHold}
+            onPointerLeave={cancelCopyHold}
+            onContextMenu={(event) => event.preventDefault()}
+            className="mt-4 max-h-96 overflow-auto whitespace-pre-wrap break-words border border-line bg-black p-3 font-mono text-xs text-green-300 select-none"
+            style={{ touchAction: "pan-y" }}
+            title="Press and hold for 2 seconds to copy all output"
+          >
+            {output || "Command output will appear here."}
+          </pre>
+          <p className="mt-2 text-xs text-muted" aria-live="polite">
+            {copyStatus || "Press and hold the black output box for 2 seconds to copy everything."}
+          </p>
+        </div>
       </div>
       <p className="text-xs text-muted">
         Commands run with your Termux user's permissions. Review commands before running them.
