@@ -386,7 +386,17 @@ function Termux() {
           className="mt-2 min-h-11 w-full border border-line bg-transparent px-3 font-mono text-xs"
           placeholder="/data/data/com.termux/files/home/myhub-pro"
         />
-        <label className="mt-3 block text-sm" htmlFor="myhub-engine-command">Command</label>
+        <div className="mt-3 flex items-center justify-between">
+          <label className="block text-sm" htmlFor="myhub-engine-command">Command</label>
+          <button
+            type="button"
+            onClick={() => setCommand("")}
+            disabled={!command}
+            className="text-xs font-medium text-muted underline underline-offset-4 disabled:opacity-40"
+          >
+            Clear
+          </button>
+        </div>
         <textarea
           id="myhub-engine-command"
           value={command}
