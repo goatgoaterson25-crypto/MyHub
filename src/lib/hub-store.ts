@@ -8,6 +8,8 @@ import type {
   CustomProvider,
   Project,
   ProjectFlags,
+  ProjectMemory,
+  MemoryCategory,
   RemoteRepo,
   ShipStep,
   Signals,
@@ -36,6 +38,8 @@ type HubState = {
   setShip: (slug: string, step: ShipStep, done: boolean) => void;
   pushChat: (slug: string, message: ChatMessage) => void;
   clearChat: (slug: string) => void;
+  addMemory: (slug: string, memory: Omit<ProjectMemory, "id" | "at">) => void;
+  removeMemory: (slug: string, id: string) => void;
   setFlag: (slug: string, key: keyof ProjectFlags, value: boolean) => void;
   addCustomProvider: (provider: CustomProvider) => void;
   removeCustomProvider: (id: string) => void;
@@ -54,6 +58,7 @@ function mergeOne(prev: Project | undefined, repo: RemoteRepo): Project {
     signals: prev.signals,
     ship: prev.ship,
     chat: prev.chat,
+    memories: prev.memories ?? [],
     fix: prev.fix,
     handoffExtra: prev.handoffExtra,
     flags: prev.flags,
@@ -161,7 +166,7 @@ export const useHubStore = create<HubState>()(
       setAudit: (slug, audit, signals) =>
         set((state) => ({
           projects: state.projects.map((item) =>
-            item.slug === slug ? { ...item, audit, signals: signals ?? item.signals } : item,
+            item.slug === slug ? { ...item, audit, signals: signals ?? item.signals, memories: [...(item.memories ?? []), { id: `audit-${audit.at}`, category: "progress" as MemoryCategory, title: "Repository audit", content: audit.summary, at: audit.at }].slice(-500) } : item,
           ),
         })),
       setSignals: (slug, signals) =>
@@ -184,6 +189,8 @@ export const useHubStore = create<HubState>()(
         set((state) => ({
           projects: state.projects.map((item) => (item.slug === slug ? { ...item, chat: [] } : item)),
         })),
+      addMemory: (slug, memory) => set((state) => ({ projects: state.projects.map((p) => p.slug !== slug ? p : { ...p, memories: [...(p.memories ?? []), { ...memory, id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, at: new Date().toISOString() }].slice(-500) }) })),
+      removeMemory: (slug, id) => set((state) => ({ projects: state.projects.map((p) => p.slug !== slug ? p : { ...p, memories: (p.memories ?? []).filter((m) => m.id !== id) }) })),
       setFlag: (slug, key, value) =>
         set((state) => ({
           projects: state.projects.map((item) =>

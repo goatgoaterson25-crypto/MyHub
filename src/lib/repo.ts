@@ -48,6 +48,7 @@ export function toProject(repo: RemoteRepo): Project {
     signals: null,
     ship: {},
     chat: [],
+    memories: [],
     fix: null,
     handoffExtra: "",
     flags: { supabase: false, cloudflare: false, fly: false, forgejo: false },
@@ -59,6 +60,12 @@ export function projectContext(project: Project): string {
   const todos =
     project.todos.map((item) => `${item.done ? "done" : "open"}: ${item.text}`).join("\n") ||
     "none";
+  const memories = (project.memories ?? [])
+    .slice()
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .slice(0, 12)
+    .map((m) => `[${m.category}] ${m.title}: ${m.content}`)
+    .join("\\n") || "none";
   const files = project.signals?.files.join(", ") || "not loaded";
   const issues =
     project.signals?.issues.map((issue) => `#${issue.number} ${issue.title}`).join("\n") ||
@@ -73,6 +80,7 @@ export function projectContext(project: Project): string {
     `Homepage: ${project.homepage || "none"}`,
     `Visibility: ${project.visibility}`,
     `Notes: ${project.notes || "none"}`,
+    `Project Brain (latest 12):\\n${memories}`,
     `Todos:\n${todos}`,
     `Audit: ${project.audit?.summary || "not run"}`,
     `Root files: ${files}`,

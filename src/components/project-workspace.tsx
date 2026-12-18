@@ -8,6 +8,7 @@ import { apkPlan, buildHandoff, cloneCommands } from "@/lib/handoff";
 import { getMemoryToken } from "@/lib/session-token";
 import { SHIP_STEPS, type Project } from "@/lib/types";
 import { Button, CopyBlock, Field, inputClass } from "./ui";
+import { ProjectBrain } from "./project-brain";
 
 const TABS = [
   ["overview", "Overview"],
@@ -16,6 +17,7 @@ const TABS = [
   ["handoff", "Handoff"],
   ["ship", "Ship"],
   ["apk", "APK"],
+  ["brain", "Brain"],
 ] as const;
 
 type Tab = (typeof TABS)[number][0];
@@ -81,6 +83,7 @@ export function ProjectWorkspace({ slug }: { slug: string }) {
         {tab === "handoff" ? <HandoffPanel project={project} /> : null}
         {tab === "ship" ? <ShipPanel project={project} /> : null}
         {tab === "apk" ? <ApkPanel project={project} /> : null}
+        {tab === "brain" ? <ProjectBrain project={project} /> : null}
       </div>
     </main>
   );

@@ -43,6 +43,9 @@ export type ChatMessage = {
   at: string;
 };
 
+export type MemoryCategory = "decision" | "architecture" | "bug" | "fix" | "progress" | "note";
+export type ProjectMemory = { id: string; category: MemoryCategory; title: string; content: string; at: string };
+
 export type ShipStep =
   | "setup"
   | "resume"
@@ -68,6 +71,7 @@ export type Project = RemoteRepo & {
   signals: Signals | null;
   ship: Partial<Record<ShipStep, boolean>>;
   chat: ChatMessage[];
+  memories: ProjectMemory[];
   fix: { at: string; kind: string; output: string } | null;
   handoffExtra: string;
   flags: ProjectFlags;
