@@ -239,30 +239,148 @@ function Models() {
   );
 }
 
+
 function Termux() {
+  const [token, setToken] = useState("");
+  const [connected, setConnected] = useState(false);
+  const [cwd, setCwd] = useState("");
+  const [command, setCommand] = useState("");
+  const [output, setOutput] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const endpoint = "http://127.0.0.1:47831";
+
+  useEffect(() => {
+    try {
+      setToken(localStorage.getItem("myhub-local-engine-token") || "");
+    } catch {}
+  }, []);
+
+  async function connect() {
+    setBusy(true);
+    setOutput("");
+    try {
+      const response = await fetch(endpoint + "/api/status", {
+        headers: { Authorization: "Bearer " + token }
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Connection failed");
+      setConnected(true);
+      setCwd(data.defaultDirectory);
+      localStorage.setItem("myhub-local-engine-token", token);
+      setOutput("Connected to " + data.engine + "\nNode " + data.node + "\nHome: " + data.home);
+    } catch (error) {
+      setConnected(false);
+      setOutput("Connection failed: " + (error instanceof Error ? error.message : String(error)) +
+        "\n\nCheck that the Local Engine is running in Termux and that the pairing token is correct.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runCommand() {
+    if (!command.trim() || !connected || busy) return;
+    setBusy(true);
+    setOutput("$ " + command + "\n\nRunning...");
+    try {
+      const response = await fetch(endpoint + "/api/exec", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ command, cwd })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Command failed");
+      setOutput(
+        "$ " + command + "\n\n" +
+        (data.stdout || "") +
+        (data.stderr ? "\nSTDERR:\n" + data.stderr : "") +
+        "\n\nExit code: " + data.exitCode +
+        (data.timedOut ? "\nCommand timed out after 120 seconds." : "") +
+        (data.truncated ? "\nOutput truncated." : "")
+      );
+    } catch (error) {
+      setOutput("Execution error: " + (error instanceof Error ? error.message : String(error)));
+      setConnected(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="grid gap-4">
-      <p className="max-w-2xl text-sm text-muted">
-        Run the setup script once in Termux. GitHub, Vercel, Cloudflare, Fly, and Supabase use device login and keep tokens in ~/.config. AI and Neon keys are pasted into ~/myhub/.env. There is no device-code flow for those keys.
-      </p>
-      <a
-        href="/myhub-setup.sh"
-        download="myhub-setup.sh"
-        className="inline-flex min-h-11 items-center justify-center bg-copper-deep px-4 text-sm font-medium text-paper"
-      >
-        Download setup.sh
-      </a>
-      <ol className="grid gap-3">
-        {COMMANDS.map(([command, detail]) => (
-          <li key={command} className="border border-line p-4">
-            <p className="font-mono text-sm">{command}</p>
-            <p className="mt-1 text-sm text-muted">{detail}</p>
-          </li>
-        ))}
-      </ol>
-      <p className="text-sm text-muted">
-        .env is mode 600 and gitignored. The script skips a key if you press Enter. Re-running it does not overwrite keys you already saved.
+      <div className="border border-line p-4">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-medium">Local Engine</h2>
+          <span className="font-mono text-xs">{connected ? "CONNECTED" : "NOT CONNECTED"}</span>
+        </div>
+        <p className="mt-2 text-sm text-muted">
+          Connect MyHub to the real shell running on this phone. Commands execute in Termux,
+          not on the MyHub hosting server.
+        </p>
+        <label className="mt-4 block text-sm font-medium" htmlFor="myhub-engine-token">
+          One-time pairing token
+        </label>
+        <input
+          id="myhub-engine-token"
+          type="password"
+          autoComplete="off"
+          value={token}
+          onChange={(event) => {
+            setToken(event.target.value);
+            setConnected(false);
+          }}
+          placeholder="Paste token printed by the Local Engine"
+          className="mt-2 min-h-11 w-full border border-line bg-transparent px-3 text-sm"
+        />
+        <button
+          type="button"
+          onClick={connect}
+          disabled={busy || !token.trim()}
+          className="mt-3 min-h-11 bg-copper-deep px-4 text-sm font-medium text-paper disabled:opacity-50"
+        >
+          {busy ? "Connecting..." : "Connect to Termux"}
+        </button>
+      </div>
+
+      <div className="border border-line p-4">
+        <h2 className="font-medium">Command terminal</h2>
+        <label className="mt-3 block text-sm" htmlFor="myhub-engine-cwd">Working directory</label>
+        <input
+          id="myhub-engine-cwd"
+          value={cwd}
+          onChange={(event) => setCwd(event.target.value)}
+          className="mt-2 min-h-11 w-full border border-line bg-transparent px-3 font-mono text-xs"
+          placeholder="/data/data/com.termux/files/home/myhub-pro"
+        />
+        <label className="mt-3 block text-sm" htmlFor="myhub-engine-command">Command</label>
+        <textarea
+          id="myhub-engine-command"
+          value={command}
+          onChange={(event) => setCommand(event.target.value)}
+          rows={4}
+          className="mt-2 w-full border border-line bg-transparent p-3 font-mono text-sm"
+          placeholder="npm run typecheck"
+        />
+        <button
+          type="button"
+          onClick={runCommand}
+          disabled={!connected || busy || !command.trim()}
+          className="mt-3 min-h-11 bg-copper-deep px-4 text-sm font-medium text-paper disabled:opacity-50"
+        >
+          {busy ? "Executing..." : "Run command"}
+        </button>
+        <pre className="mt-4 max-h-96 overflow-auto whitespace-pre-wrap break-words border border-line bg-black p-3 font-mono text-xs text-green-300">
+          {output || "Command output will appear here."}
+        </pre>
+      </div>
+      <p className="text-xs text-muted">
+        Commands run with your Termux user's permissions. Review commands before running them.
+        The engine accepts browser connections only from this MyHub site and requires your local pairing token.
       </p>
     </div>
   );
 }
+
