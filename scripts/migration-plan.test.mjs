@@ -56,10 +56,17 @@ test("non-.sql entries are dropped (readdir also yields the auth/ directory)", (
   assert.deepEqual(pendingMigrations(["auth", "README.md"], []), []);
 });
 
-test("the auth schema ships outside the globbed directory", () => {
+test("root emo migrations are included while the auth schema stays outside the glob", () => {
   const migrationsDir = join(projectRoot(), "migrations");
-  assert.deepEqual(pendingMigrations(readdirSync(migrationsDir), []), []);
+  const rootFiles = readdirSync(migrationsDir);
+  const pending = pendingMigrations(rootFiles, []);
+
+  assert.deepEqual(
+    pending.map(({ name }) => name),
+    ["0001_emo.sql"],
+  );
   assert.ok(readdirSync(join(migrationsDir, "auth")).includes("0001_auth.sql"));
+  assert.equal(rootFiles.includes("0001_auth.sql"), false);
 });
 
 test("this workspace's auth schema copy is byte-identical to its source", () => {

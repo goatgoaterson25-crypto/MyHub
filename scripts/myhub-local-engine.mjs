@@ -4,6 +4,10 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
+
+const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+try { process.loadEnvFile(path.join(PROJECT_ROOT, ".env.local")); } catch {}
 
 const HOME = os.homedir();
 const PORT = 47831;
@@ -12,7 +16,9 @@ const TOKEN_FILE = path.join(CONFIG, "engine.token");
 const ALLOWED_ORIGINS = new Set([
   "https://myhub-pro.vercel.app",
   "http://localhost:8080",
-  "http://127.0.0.1:8080"
+  "http://127.0.0.1:8080",
+  "http://localhost:8081",
+  "http://127.0.0.1:8081"
 ]);
 
 mkdirSync(CONFIG, { recursive: true, mode: 0o700 });
@@ -46,7 +52,7 @@ function readBody(req) {
     let body = "";
     req.on("data", chunk => {
       body += chunk;
-      if (body.length > 12000) {
+      if (body.length > 48000) {
         reject(new Error("Request too large"));
         req.destroy();
       }
@@ -96,6 +102,38 @@ const server = http.createServer(async (req, res) => {
     }, origin);
   }
 
+  if (req.method === "POST" && req.url === "/api/emo/run") {
+    let input;
+    try {
+      input = await readBody(req);
+    } catch (error) {
+      return send(res, 400, { error: error.message }, origin);
+    }
+
+    const requestedDir = String(input.cwd || PROJECT_ROOT);
+    const cwd = path.resolve(requestedDir);
+    if (cwd !== HOME && !cwd.startsWith(HOME + path.sep)) {
+      return send(res, 403, { error: "Project must be inside Termux home" }, origin);
+    }
+
+    try {
+      const realCwd = await import("node:fs/promises").then(fs => fs.realpath(cwd));
+      if (realCwd !== HOME && !realCwd.startsWith(HOME + path.sep)) {
+        return send(res, 403, { error: "Project resolves outside Termux home" }, origin);
+      }
+      const { runEmoAgent } = await import("./emo-agent.mjs");
+      const result = await runEmoAgent({
+        task: String(input.task || ""),
+        root: realCwd
+      });
+      return send(res, 200, result, origin);
+    } catch (error) {
+      return send(res, 500, {
+        error: error instanceof Error ? error.message : String(error)
+      }, origin);
+    }
+  }
+
   if (req.method === "POST" && req.url === "/api/exec") {
     let input;
     try {
@@ -107,8 +145,8 @@ const server = http.createServer(async (req, res) => {
     const command = String(input.command || "").trim();
     const requestedDir = String(input.cwd || path.join(HOME, "myhub-pro"));
 
-    if (!command || command.length > 4000) {
-      return send(res, 400, { error: "Command must be 1–4000 characters" }, origin);
+    if (!command || command.length > 16000) {
+      return send(res, 400, { error: "Command must be 1–16000 characters" }, origin);
     }
 
     const cwd = path.resolve(requestedDir);
@@ -138,7 +176,7 @@ const server = http.createServer(async (req, res) => {
         timedOut = true;
         child.kill("SIGTERM");
         setTimeout(() => child.kill("SIGKILL"), 1500).unref();
-      }, 120000);
+      }, 600000);
 
       child.stdout.on("data", chunk => {
         if (stdout.length < limit) stdout += chunk.toString().slice(0, limit - stdout.length);
@@ -178,6 +216,6 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, "127.0.0.1", () => {
   console.log("MYHUB LOCAL ENGINE READY");
   console.log(`Address: http://127.0.0.1:${PORT}`);
-  console.log(`Pairing token: ${TOKEN}`);
+  console.log("Pairing token: hidden; retrieve it locally when pairing.");
   console.log("Keep this Termux process running while using MyHub.");
 });

@@ -284,7 +284,9 @@ function Termux() {
   useEffect(() => {
     try {
       setToken(localStorage.getItem("myhub-local-engine-token") || "");
-    } catch {}
+    } catch {
+      // Storage may be unavailable; keep the token empty.
+    }
   }, []);
 
   async function connect() {

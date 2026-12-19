@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { FolderGit2, LayoutDashboard, Settings } from "lucide-react";
+import { FolderGit2, LayoutDashboard, Settings, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useHubStore } from "@/lib/hub-store";
 
@@ -8,6 +8,7 @@ const NAV = [
   { to: "/", label: "Hub", icon: LayoutDashboard },
   { to: "/projects", label: "Repos", icon: FolderGit2 },
   { to: "/settings", label: "Setup", icon: Settings },
+  { to: "/emo", label: "emo", icon: ShieldCheck },
 ] as const;
 
 function NavLinks({ onDark }: { onDark?: boolean }) {
@@ -84,7 +85,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="min-w-0 pb-20 md:pb-0">{children}</div>
       </div>
 
-      <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-3 border-t border-line bg-paper md:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-line bg-paper md:hidden">
         {NAV.map((item) => (
           <MobileItem key={item.to} to={item.to} label={item.label} icon={item.icon} />
         ))}
@@ -98,7 +99,7 @@ function MobileItem({
   label,
   icon: Icon,
 }: {
-  to: "/" | "/projects" | "/settings";
+  to: "/" | "/projects" | "/settings" | "/emo";
   label: string;
   icon: typeof LayoutDashboard;
 }) {
