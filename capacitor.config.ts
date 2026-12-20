@@ -5,7 +5,7 @@ const config: CapacitorConfig = {
   appName: "MyHub Pro",
   webDir: "www",
   server: {
-    url: "https://myhub-6arhyrsdp-h-db0f.vercel.app",
+    url: "https://myhub-pro.vercel.app",
     cleartext: false
   }
 };

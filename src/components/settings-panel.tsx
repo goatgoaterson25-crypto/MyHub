@@ -4,6 +4,7 @@ import { DEPLOY_TARGETS } from "@/lib/deploy-targets";
 import { useHubStore } from "@/lib/hub-store";
 import { runtimeStatus, testGrok } from "@/lib/hub-fns";
 import { Button, Field, inputClass } from "./ui";
+import { TermuxBridge, isNativeTermuxAvailable } from "@/lib/termux-bridge";
 
 type Section = "connections" | "ai";
 
@@ -68,6 +69,7 @@ function Connections() {
       <p className="max-w-2xl text-sm text-muted">
         GitHub public repos are readable from here. Everything else stays disconnected until you sign the CLI in on the phone. This page never stores those secrets.
       </p>
+      <TermuxConnection />
       {DEPLOY_TARGETS.map((target) => (
         <article key={target.id} className="border border-line p-4">
           <div className="flex items-baseline justify-between gap-3">
@@ -92,6 +94,105 @@ function Connections() {
         <p className="mt-2 text-sm text-muted">Values are not shown. A missing database is normal in the preview.</p>
       </article>
     </div>
+  );
+}
+
+
+function TermuxConnection() {
+  const [device, setDevice] = useState<{
+    installed: boolean;
+    version: string;
+    permissionGranted: boolean;
+  } | null>(null);
+  const [output, setOutput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [project, setProject] = useState("");
+
+  async function refresh() {
+    if (!isNativeTermuxAvailable()) return;
+    try {
+      setDevice(await TermuxBridge.getStatus());
+    } catch {
+      setDevice({ installed: false, version: "", permissionGranted: false });
+    }
+  }
+
+  async function execute(operation: "status" | "env" | "brief" | "backup" | "new") {
+    setBusy(true);
+    setOutput("");
+    try {
+      const result = await TermuxBridge.run({
+        operation,
+        ...(operation === "new" ? { name: project.trim() } : {}),
+      });
+      setOutput(
+        [result.stdout, result.stderr, `Exit code: ${result.exitCode}`]
+          .filter(Boolean).join("\n")
+      );
+      if (operation === "new" && result.exitCode === 0) setProject("");
+    } catch (error) {
+      setOutput(error instanceof Error ? error.message : "Termux command failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => { void refresh(); }, []);
+
+  return (
+    <article className="grid gap-3 border border-line p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-medium">Termux on this phone</h2>
+        <span className="font-mono text-xs text-muted">
+          {!isNativeTermuxAvailable() ? "Android app required" :
+            device === null ? "Checking" :
+            device.installed ? `Termux ${device.version}` : "Not installed"}
+        </span>
+      </div>
+      <p className="text-sm text-muted">
+        Run approved MyHub CLI operations directly in your phone's Termux workspace.
+        Commands are restricted by the native Android bridge.
+      </p>
+      {isNativeTermuxAvailable() && device?.installed ? (
+        <>
+          <p className="text-sm">
+            RUN_COMMAND permission: {device.permissionGranted ? "Granted" : "Not granted"}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {(["status", "env", "brief", "backup"] as const).map((op) => (
+              <Button key={op} variant="ghost" disabled={busy || !device.permissionGranted}
+                onClick={() => void execute(op)}>
+                myhub {op}
+              </Button>
+            ))}
+          </div>
+          <div className="grid gap-2">
+            <Field label="New project name">
+              <input className={inputClass} value={project}
+                onChange={(event) => setProject(event.target.value)}
+                placeholder="my-project" />
+            </Field>
+            <Button variant="ghost" disabled={busy || !device.permissionGranted || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$/.test(project.trim())}
+              onClick={() => void execute("new")}>
+              Create project
+            </Button>
+          </div>
+          {!device.permissionGranted ? (
+            <p className="text-sm text-muted">
+              Grant MyHub the Termux RUN_COMMAND permission in Android app settings.
+              External-app access must also be enabled in Termux after setup.
+            </p>
+          ) : null}
+        </>
+      ) : (
+        <p className="text-sm text-muted">
+          Open the installed MyHub Android app on this phone to connect to Termux.
+        </p>
+      )}
+      {output ? (
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words border border-line p-3 text-xs">{output}</pre>
+      ) : null}
+    </article>
   );
 }
 
