@@ -1,8 +1,7 @@
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { RISK_TIERS } from "../lib/emo-core.mjs";
-import { EMO_ENGINE_SERVER_STATE, getEmoEngine } from "../lib/emo-engine-client.mjs";
-import { createEmoRun, listEmoRuns, listEmoEvents } from "../lib/emo-fns";
+import { createEmoRun, listEmoRuns, listEmoEvents, runEmoRemoteR0 } from "../lib/emo-fns";
 
 type EmoRun = {
   id: string;
@@ -60,41 +59,25 @@ export default function EmoPage() {
   const [events, setEvents] = useState<Record<string, unknown>[]>([]);
   const [eventsLoading, setEventsLoading] = useState(false);
   const [eventsMessage, setEventsMessage] = useState("");
-  // Keep the engine connection and inspection state alive across route unmounts.
-  const engine = getEmoEngine();
-  const engineState = useSyncExternalStore(
-    engine.subscribe,
-    engine.getState,
-    () => EMO_ENGINE_SERVER_STATE,
-  );
-  const [engineToken, setEngineToken] = useState("");
-  const engineStatus = engineState.detail;
-  const engineBusy = engineState.status === "connecting" || engineState.run.busy;
-  const agentResult = engineState.run.result;
-  const agentError = engineState.run.error || engineState.error;
+  const [remoteBusyId, setRemoteBusyId] = useState("");
+  const [remoteResult, setRemoteResult] = useState<{ model?: string; text?: string } | null>(null);
+  const [remoteError, setRemoteError] = useState("");
 
-  useEffect(() => {
-    setEngineToken(engine.getState().token || engine.getSavedToken());
-    void engine.restore();
-  }, [engine]);
-
-  function connectEngine() {
-    if (!engineToken.trim() || engineBusy) return;
-    void engine.connect(engineToken);
-  }
-
-  function disconnectEngine() {
-    engine.disconnect();
-    setEngineToken("");
-  }
-
-  function runInspection(plan: EmoRun) {
-    if (plan.risk !== "R0") {
-      void engine.run(plan);
-      return;
+  async function runRemote(plan: EmoRun) {
+    if (plan.risk !== "R0" || remoteBusyId) return;
+    setRemoteBusyId(plan.id);
+    setRemoteResult(null);
+    setRemoteError("");
+    try {
+      const result = await runEmoRemoteR0({ data: { runId: plan.id } });
+      setRemoteResult(result as { model?: string; text?: string });
+      await refreshPlans();
+      await inspectRun(plan.id);
+    } catch (error) {
+      setRemoteError(error instanceof Error ? error.message : "Remote analysis failed.");
+    } finally {
+      setRemoteBusyId("");
     }
-    if (!engineToken.trim() || engineBusy) return;
-    void engine.run(plan, engineToken);
   }
 
   async function refreshPlans() {
@@ -171,50 +154,13 @@ export default function EmoPage() {
         </p>
       </header>
 
-      <section className="space-y-3 rounded-2xl border border-line bg-paper p-5">
-        <div>
-          <h2 className="text-lg font-semibold text-ink">Local Emo engine · R0</h2>
-          <p className="mt-1 text-sm text-muted">
-            Connect to the separate Termux engine on port 48000. The original MyHub terminal engine
-            is not affected.
-          </p>
-        </div>
-        <label className="block space-y-1 text-sm font-medium text-ink">
-          Local engine pairing token
-          <input
-            type="password"
-            autoComplete="off"
-            value={engineToken}
-            onChange={(e) => setEngineToken(e.target.value)}
-            placeholder="Paste the token from your Termux pairing file"
-            className="w-full rounded-xl border border-line bg-paper p-3"
-          />
-        </label>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => void connectEngine()}
-            disabled={engineBusy || !engineToken.trim()}
-            className="rounded-xl bg-ink px-4 py-2 font-semibold text-paper disabled:opacity-50"
-          >
-            {engineBusy ? "Please wait..." : "Connect engine"}
-          </button>
-          <button
-            type="button"
-            onClick={disconnectEngine}
-            className="rounded-xl border border-line px-4 py-2 font-medium text-ink"
-          >
-            Disconnect
-          </button>
-        </div>
-        <p role="status" className="text-sm text-muted">
-          {engineStatus}
+      <section className="space-y-2 rounded-2xl border border-line bg-paper p-5">
+        <h2 className="text-lg font-semibold text-ink">Emo · Remote AI Gateway · R0</h2>
+        <p className="text-sm text-muted">
+          Runs on MyHub's server. No localhost engine or pairing token. R0 provides read-only
+          analysis of the plan; repository access and code execution are not connected.
         </p>
-        {agentError && (
-          <p role="alert" className="text-sm text-red-600">
-            {agentError}
-          </p>
-        )}
+        {remoteError && <p role="alert" className="text-sm text-red-600">{remoteError}</p>}
       </section>
 
       <section className="rounded-2xl border border-line bg-paper p-5">
@@ -358,14 +304,11 @@ export default function EmoPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void runInspection(plan)}
-                  disabled={engineBusy || !engineToken.trim() || plan.risk !== "R0"}
-                  title={
-                    plan.risk !== "R0" ? "Only R0 execution is enabled" : "Run read-only inspection"
-                  }
+                  onClick={() => void runRemote(plan)}
+                  disabled={Boolean(remoteBusyId) || plan.risk !== "R0"}
                   className="rounded-lg bg-ink px-3 py-2 text-sm font-semibold text-paper disabled:opacity-40"
                 >
-                  {engineBusy ? "Running..." : "Run R0 inspection"}
+                  {remoteBusyId === plan.id ? "Analyzing..." : "Run remote R0 analysis"}
                 </button>
               </div>
             </article>
@@ -373,32 +316,13 @@ export default function EmoPage() {
         )}
       </section>
 
-      {agentResult && (
+      {remoteResult && (
         <section className="space-y-3 rounded-2xl border border-line bg-paper p-5">
-          <h2 className="text-lg font-semibold text-ink">Emo inspection result</h2>
-          <div className="flex flex-wrap gap-3 text-sm text-muted">
-            <span>Status: {String(agentResult.status ?? "unknown")}</span>
-            <span>Model: {String(agentResult.model ?? "unknown")}</span>
-            <span>Steps: {String(agentResult.steps ?? "—")}</span>
-          </div>
-          {typeof agentResult.text === "string" && (
-            <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-line p-3 text-sm text-ink">
-              {agentResult.text}
-            </pre>
-          )}
-          {agentResult.usage !== undefined && agentResult.usage !== null && (
-            <p className="text-xs text-muted">Token usage: {JSON.stringify(agentResult.usage)}</p>
-          )}
-          {Array.isArray(agentResult.events) && (
-            <details className="rounded-lg border border-line p-3">
-              <summary className="cursor-pointer text-sm font-medium text-ink">
-                Agent event trace ({agentResult.events.length})
-              </summary>
-              <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-words text-xs text-muted">
-                {JSON.stringify(agentResult.events, null, 2)}
-              </pre>
-            </details>
-          )}
+          <h2 className="text-lg font-semibold text-ink">Remote Emo analysis</h2>
+          <p className="text-xs text-muted">Model: {remoteResult.model ?? "AI Gateway"}</p>
+          <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-line p-3 text-sm text-ink">
+            {remoteResult.text ?? "No analysis returned."}
+          </pre>
         </section>
       )}
 
@@ -437,7 +361,7 @@ export default function EmoPage() {
       )}
 
       <aside className="rounded-xl border border-line p-4 text-sm text-muted">
-        R0 is active: read-only inspection with enforced tool-call and time budgets. R1 proposed
+        R0 is active: remote read-only plan analysis. No repository or shell access is enabled. R1 proposed
         file changes, R2 external changes, and R3 production or irreversible actions remain disabled
         until their approval and rollback controls are implemented.
       </aside>

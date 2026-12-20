@@ -108,3 +108,78 @@ export const listEmoEvents = createServerFn({ method: "POST" })
       [data.runId, context.userId],
     ) as unknown as Promise<JsonRecord[]>;
   });
+
+
+export const runEmoRemoteR0 = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input: unknown) => {
+    const row = record(input);
+    const runId = typeof row.runId === "string" ? row.runId.trim() : "";
+    if (!/^emo_[A-Za-z0-9_-]{8,100}$/.test(runId)) {
+      throw new Error("Invalid run id.");
+    }
+    return { runId };
+  })
+  .handler(async ({ data, context }) => {
+    const key = process.env.AI_GATEWAY_API_KEY?.trim();
+    if (!key) throw new Error("AI Gateway is not configured on the server.");
+    const { getSql } = await import("./db");
+    const sql = await getSql();
+    const rows = await sql.query<Record<string, unknown>>(
+      "SELECT id, task, target, risk, criteria, budgets FROM emo_runs WHERE id=$1 AND owner_id=$2",
+      [data.runId, context.userId],
+    );
+    const run = rows[0];
+    if (!run) throw new Error("Run not found.");
+    if (run.risk !== "R0") throw new Error("Only R0 read-only analysis is enabled.");
+    const criteria = Array.isArray(run.criteria) ? run.criteria : [];
+    await sql.query(
+      "UPDATE emo_runs SET status='running', updated_at=now() WHERE id=$1 AND owner_id=$2",
+      [data.runId, context.userId],
+    );
+    const event = async (type: string, payload: Record<string, unknown>) =>
+      sql.query(
+        "INSERT INTO emo_events (id,run_id,owner_id,event_type,payload,idempotency_key) VALUES ($1,$2,$3,$4,$5::jsonb,$6)",
+        [crypto.randomUUID(), data.runId, context.userId, type,
+         JSON.stringify(payload), `${data.runId}:${type}:${crypto.randomUUID()}`],
+      );
+    try {
+      await event("remote.started", { provider: "vercel-ai-gateway", model: "openai/gpt-6-sol" });
+      const response = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(25000),
+        body: JSON.stringify({
+          model: "openai/gpt-6-sol",
+          max_tokens: 1600,
+          messages: [
+            { role: "system", content: "You are Emo in R0 read-only analysis mode. Analyze only the task and acceptance criteria supplied. You have no repository, filesystem, browser, or tool access. Never claim to have inspected or changed code. Give a concise assessment, risks, and verifiable next steps. Do not propose executing commands or making changes." },
+            { role: "user", content: `Target: ${String(run.target)}\nTask: ${String(run.task)}\nAcceptance criteria:\n${criteria.map(String).join("\n")}` },
+          ],
+        }),
+      });
+      if (!response.ok) throw new Error(`AI Gateway returned HTTP ${response.status}.`);
+      const body = await response.json() as {
+        choices?: Array<{ message?: { content?: string } }>;
+        model?: string;
+        usage?: unknown;
+      };
+      const result = body.choices?.[0]?.message?.content;
+      if (typeof result !== "string" || !result.trim()) throw new Error("AI Gateway returned no analysis.");
+      const output = { model: body.model ?? "openai/gpt-6-sol", text: result, usage: body.usage ?? null };
+      await sql.query(
+        "UPDATE emo_runs SET status='completed', updated_at=now() WHERE id=$1 AND owner_id=$2",
+        [data.runId, context.userId],
+      );
+      await event("remote.completed", output);
+      return output as unknown as JsonRecord;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Remote analysis failed.";
+      await sql.query(
+        "UPDATE emo_runs SET status='failed', updated_at=now() WHERE id=$1 AND owner_id=$2",
+        [data.runId, context.userId],
+      );
+      await event("remote.failed", { message });
+      throw new Error(message);
+    }
+  });

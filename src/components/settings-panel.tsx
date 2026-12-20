@@ -5,7 +5,7 @@ import { useHubStore } from "@/lib/hub-store";
 import { runtimeStatus, testGrok } from "@/lib/hub-fns";
 import { Button, Field, inputClass } from "./ui";
 
-type Section = "connections" | "ai" | "termux";
+type Section = "connections" | "ai";
 
 const COMMANDS = [
   ["myhub status", "Masked env, auth files, and which CLIs answer."],
@@ -25,13 +25,12 @@ export function SettingsPanel() {
   return (
     <main className="mx-auto max-w-5xl px-4 py-6 md:px-8 md:py-10">
       <p className="font-mono text-xs tracking-widest text-muted uppercase">Setup once</p>
-      <h1 className="mt-2 text-3xl font-semibold tracking-tight">Connections, models, Termux</h1>
+      <h1 className="mt-2 text-3xl font-semibold tracking-tight">Connections and models</h1>
       <div className="mt-4 flex gap-2 overflow-x-auto">
         {(
           [
             ["connections", "Connections"],
             ["ai", "Models"],
-            ["termux", "Termux"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -51,7 +50,6 @@ export function SettingsPanel() {
       <div className="mt-6">
         {section === "connections" ? <Connections /> : null}
         {section === "ai" ? <Models /> : null}
-        {section === "termux" ? <Termux /> : null}
       </div>
     </main>
   );
@@ -238,212 +236,3 @@ function Models() {
     </div>
   );
 }
-
-
-function Termux() {
-  const [token, setToken] = useState("");
-  const [connected, setConnected] = useState(false);
-  const [cwd, setCwd] = useState("");
-  const [command, setCommand] = useState("");
-  const [output, setOutput] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [copyStatus, setCopyStatus] = useState("");
-  let holdTimer: ReturnType<typeof setTimeout> | undefined;
-
-  const endpoint = "http://127.0.0.1:47831";
-
-  function cancelCopyHold() {
-    if (holdTimer) clearTimeout(holdTimer);
-    holdTimer = undefined;
-  }
-
-  async function copyTerminalOutput() {
-    if (!output) return;
-
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(output);
-      } else {
-        const textarea = document.createElement("textarea");
-        textarea.value = output;
-        textarea.style.position = "fixed";
-        textarea.style.opacity = "0";
-        document.body.appendChild(textarea);
-        textarea.select();
-        const copied = document.execCommand("copy");
-        textarea.remove();
-        if (!copied) throw new Error("Clipboard copy was blocked");
-      }
-
-      setCopyStatus("Copied entire terminal output. Paste it into ChatGPT.");
-    } catch (error) {
-      setCopyStatus("Copy failed: " + (error instanceof Error ? error.message : String(error)));
-    }
-  }
-
-  useEffect(() => {
-    try {
-      setToken(localStorage.getItem("myhub-local-engine-token") || "");
-    } catch {
-      // Storage may be unavailable; keep the token empty.
-    }
-  }, []);
-
-  async function connect() {
-    setBusy(true);
-    setOutput("");
-    try {
-      const response = await fetch(endpoint + "/api/status", {
-        headers: { Authorization: "Bearer " + token }
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Connection failed");
-      setConnected(true);
-      setCwd(data.defaultDirectory);
-      localStorage.setItem("myhub-local-engine-token", token);
-      setOutput("Connected to " + data.engine + "\nNode " + data.node + "\nHome: " + data.home);
-    } catch (error) {
-      setConnected(false);
-      setOutput("Connection failed: " + (error instanceof Error ? error.message : String(error)) +
-        "\n\nCheck that the Local Engine is running in Termux and that the pairing token is correct.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function runCommand() {
-    if (!command.trim() || !connected || busy) return;
-    setBusy(true);
-    setOutput("$ " + command + "\n\nRunning...");
-    try {
-      const response = await fetch(endpoint + "/api/exec", {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer " + token,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ command, cwd })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Command failed");
-      setOutput(
-        "$ " + command + "\n\n" +
-        (data.stdout || "") +
-        (data.stderr ? "\nSTDERR:\n" + data.stderr : "") +
-        "\n\nExit code: " + data.exitCode +
-        (data.timedOut ? "\nCommand timed out after 120 seconds." : "") +
-        (data.truncated ? "\nOutput truncated." : "")
-      );
-    } catch (error) {
-      setOutput("Execution error: " + (error instanceof Error ? error.message : String(error)));
-      setConnected(false);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="grid gap-4">
-      <div className="border border-line p-4">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="font-medium">Local Engine</h2>
-          <span className="font-mono text-xs">{connected ? "CONNECTED" : "NOT CONNECTED"}</span>
-        </div>
-        <p className="mt-2 text-sm text-muted">
-          Connect MyHub to the real shell running on this phone. Commands execute in Termux,
-          not on the MyHub hosting server.
-        </p>
-        <label className="mt-4 block text-sm font-medium" htmlFor="myhub-engine-token">
-          One-time pairing token
-        </label>
-        <input
-          id="myhub-engine-token"
-          type="password"
-          autoComplete="off"
-          value={token}
-          onChange={(event) => {
-            setToken(event.target.value);
-            setConnected(false);
-          }}
-          placeholder="Paste token printed by the Local Engine"
-          className="mt-2 min-h-11 w-full border border-line bg-transparent px-3 text-sm"
-        />
-        <button
-          type="button"
-          onClick={connect}
-          disabled={busy || !token.trim()}
-          className="mt-3 min-h-11 bg-copper-deep px-4 text-sm font-medium text-paper disabled:opacity-50"
-        >
-          {busy ? "Connecting..." : "Connect to Termux"}
-        </button>
-      </div>
-
-      <div className="border border-line p-4">
-        <h2 className="font-medium">Command terminal</h2>
-        <label className="mt-3 block text-sm" htmlFor="myhub-engine-cwd">Working directory</label>
-        <input
-          id="myhub-engine-cwd"
-          value={cwd}
-          onChange={(event) => setCwd(event.target.value)}
-          className="mt-2 min-h-11 w-full border border-line bg-transparent px-3 font-mono text-xs"
-          placeholder="/data/data/com.termux/files/home/myhub-pro"
-        />
-        <div className="mt-3 flex items-center justify-between">
-          <label className="block text-sm" htmlFor="myhub-engine-command">Command</label>
-          <button
-            type="button"
-            onClick={() => setCommand("")}
-            disabled={!command}
-            className="text-xs font-medium text-muted underline underline-offset-4 disabled:opacity-40"
-          >
-            Clear
-          </button>
-        </div>
-        <textarea
-          id="myhub-engine-command"
-          value={command}
-          onChange={(event) => setCommand(event.target.value)}
-          rows={4}
-          className="mt-2 w-full border border-line bg-transparent p-3 font-mono text-sm"
-          placeholder="npm run typecheck"
-        />
-        <button
-          type="button"
-          onClick={runCommand}
-          disabled={!connected || busy || !command.trim()}
-          className="mt-3 min-h-11 bg-copper-deep px-4 text-sm font-medium text-paper disabled:opacity-50"
-        >
-          {busy ? "Executing..." : "Run command"}
-        </button>
-        <div>
-          <pre
-            onPointerDown={() => {
-              cancelCopyHold();
-              holdTimer = setTimeout(() => {
-                holdTimer = undefined;
-                void copyTerminalOutput();
-              }, 2000);
-            }}
-            onPointerUp={cancelCopyHold}
-            onPointerCancel={cancelCopyHold}
-            onPointerLeave={cancelCopyHold}
-            onContextMenu={(event) => event.preventDefault()}
-            className="mt-4 max-h-96 overflow-auto whitespace-pre-wrap break-words border border-line bg-black p-3 font-mono text-xs text-green-300 select-none"
-            style={{ touchAction: "pan-y" }}
-            title="Press and hold for 2 seconds to copy all output"
-          >
-            {output || "Command output will appear here."}
-          </pre>
-          <p className="mt-2 text-xs text-muted" aria-live="polite">
-            {copyStatus || "Press and hold the black output box for 2 seconds to copy everything."}
-          </p>
-        </div>
-      </div>
-      <p className="text-xs text-muted">
-        Commands run with your Termux user's permissions. Review commands before running them.
-        The engine accepts browser connections only from this MyHub site and requires your local pairing token.
-      </p>
-    </div>
-  );
-}
-
