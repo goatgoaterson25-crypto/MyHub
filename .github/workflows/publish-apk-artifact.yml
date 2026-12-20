@@ -1,0 +1,21 @@
+name: Publish MyHub Pro APK
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'artifacts/*.apk'
+      - '.github/workflows/publish-apk-artifact.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyHub-Pro-APK
+          path: artifacts/MyHub-Pro-1.0.0.apk
+          if-no-files-found: error
+          retention-days: 90
