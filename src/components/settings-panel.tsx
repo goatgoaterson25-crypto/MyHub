@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { AI_PROVIDERS, XAI_MODELS } from "@/lib/ai/providers";
+import { useEffect, useState, useRef } from "react";
+import { AI_PROVIDERS, providerById } from "@/lib/ai/providers";
 import { DEPLOY_TARGETS } from "@/lib/deploy-targets";
 import { useHubStore } from "@/lib/hub-store";
 import { runtimeStatus, testGrok } from "@/lib/hub-fns";
@@ -106,7 +106,8 @@ function TermuxConnection() {
   } | null>(null);
   const [output, setOutput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [project, setProject] = useState("");
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [command, setCommand] = useState("");
 
   async function refresh() {
     if (!isNativeTermuxAvailable()) return;
@@ -117,24 +118,36 @@ function TermuxConnection() {
     }
   }
 
-  async function execute(operation: "status" | "env" | "brief" | "backup" | "new") {
+  async function runShell() {
+    if (!command.trim() || busy) return;
     setBusy(true);
-    setOutput("");
     try {
-      const result = await TermuxBridge.run({
-        operation,
-        ...(operation === "new" ? { name: project.trim() } : {}),
-      });
-      setOutput(
-        [result.stdout, result.stderr, `Exit code: ${result.exitCode}`]
-          .filter(Boolean).join("\n")
-      );
-      if (operation === "new" && result.exitCode === 0) setProject("");
+      const result = await TermuxBridge.run({ operation: "shell", command });
+      setOutput([`$ ${command}`, result.stdout, result.stderr, `Exit code: ${result.exitCode}`].filter(Boolean).join("\n"));
     } catch (error) {
-      setOutput(error instanceof Error ? error.message : "Termux command failed.");
+      setOutput(error instanceof Error ? error.message : "Terminal command failed.");
     } finally {
       setBusy(false);
     }
+  }
+
+
+  function clearTerminal() {
+    setCommand("");
+    setOutput("");
+  }
+
+  function startOutputHold() {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    holdTimer.current = setTimeout(() => {
+      holdTimer.current = null;
+      if (output) void navigator.clipboard?.writeText(output);
+    }, 1000);
+  }
+
+  function cancelOutputHold() {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
   }
 
   useEffect(() => { void refresh(); }, []);
@@ -158,24 +171,18 @@ function TermuxConnection() {
           <p className="text-sm">
             RUN_COMMAND permission: {device.permissionGranted ? "Granted" : "Not granted"}
           </p>
-          <div className="flex flex-wrap gap-2">
-            {(["status", "env", "brief", "backup"] as const).map((op) => (
-              <Button key={op} variant="ghost" disabled={busy || !device.permissionGranted}
-                onClick={() => void execute(op)}>
-                myhub {op}
-              </Button>
-            ))}
-          </div>
           <div className="grid gap-2">
-            <Field label="New project name">
-              <input className={inputClass} value={project}
-                onChange={(event) => setProject(event.target.value)}
-                placeholder="my-project" />
+            <Field label="Termux terminal">
+              <div className="flex items-stretch gap-2">
+                <textarea className={`${inputClass} min-w-0 flex-1`} rows={3}
+                  value={command} onChange={(event) => setCommand(event.target.value)}
+                  placeholder="Enter a shell command" />
+                <Button variant="ghost" disabled={busy}
+                  onClick={clearTerminal}>Clear</Button>
+              </div>
             </Field>
-            <Button variant="ghost" disabled={busy || !device.permissionGranted || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$/.test(project.trim())}
-              onClick={() => void execute("new")}>
-              Create project
-            </Button>
+            <Button disabled={busy || !device.permissionGranted || !command.trim()}
+              onClick={() => void runShell()}>Run command</Button>
           </div>
           {!device.permissionGranted ? (
             <p className="text-sm text-muted">
@@ -190,7 +197,18 @@ function TermuxConnection() {
         </p>
       )}
       {output ? (
-        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words border border-line p-3 text-xs">{output}</pre>
+        <pre
+          className="max-h-64 select-text overflow-auto whitespace-pre-wrap break-words border border-line p-3 font-mono text-xs text-green-400"
+          onTouchStart={startOutputHold}
+          onTouchEnd={cancelOutputHold}
+          onTouchMove={cancelOutputHold}
+          onTouchCancel={cancelOutputHold}
+          onMouseDown={startOutputHold}
+          onMouseUp={cancelOutputHold}
+          onMouseLeave={cancelOutputHold}
+          onContextMenu={(event) => event.preventDefault()}
+          title="Hold for one second to copy all output"
+        >{output}</pre>
       ) : null}
     </article>
   );
@@ -200,8 +218,13 @@ function Models() {
   const custom = useHubStore((state) => state.customProviders);
   const addCustomProvider = useHubStore((state) => state.addCustomProvider);
   const removeCustomProvider = useHubStore((state) => state.removeCustomProvider);
+  const activeProvider = useHubStore((state) => state.activeProvider);
+  const setActiveProvider = useHubStore((state) => state.setActiveProvider);
   const activeModel = useHubStore((state) => state.activeModel);
   const setActiveModel = useHubStore((state) => state.setActiveModel);
+  const selectedProvider = providerById(activeProvider) ?? providerById("xai")!;
+  const [apiKey, setApiKey] = useState("");
+  const [keyStatus, setKeyStatus] = useState("");
   const [test, setTest] = useState("");
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
@@ -214,6 +237,24 @@ function Models() {
     setBusy(true);
     setTest("");
     try {
+      if (isNativeTermuxAvailable()) {
+        const result = await TermuxBridge.run({
+          operation: "ai-call",
+          provider: activeProvider,
+          model: activeModel,
+          stdin: JSON.stringify({
+            messages: [{ role: "user", content: "Reply with exactly: MyHub connected" }],
+            max_tokens: 30,
+          }),
+        });
+        if (result.exitCode !== 0) throw new Error(result.stderr || result.stdout || "Provider test failed");
+        const parsed = JSON.parse(result.stdout.trim().split("\n").filter(Boolean).at(-1) || "{}");
+        setTest(parsed.ok ? `${activeProvider}/${activeModel} connected.` : parsed.error || "Test failed.");
+        return;
+      }
+      if (activeProvider !== "xai") {
+        throw new Error("Other providers require the MyHub Android app and Termux.");
+      }
       const result = await testGrok({ data: { model: activeModel } });
       setTest(
         result.ok
@@ -231,21 +272,52 @@ function Models() {
     <div className="grid gap-4">
       <div className="border border-line p-4">
         <Field label="Model used by chat, audit, and fix">
+          <select className={inputClass} value={activeProvider} onChange={(event) => {
+            const provider = providerById(event.target.value);
+            if (!provider) return;
+            setActiveProvider(provider.id);
+            setActiveModel(provider.models[0] || "");
+          }}>
+            {AI_PROVIDERS.filter((item) => item.id !== "custom" && item.id !== "ollama" && item.openaiCompatible).map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Model">
           <select className={inputClass} value={activeModel} onChange={(event) => setActiveModel(event.target.value)}>
-            {XAI_MODELS.map((model) => (
-              <option key={model} value={model}>
-                {model}
-              </option>
-            ))}
+            {selectedProvider.models.map((model) => <option key={model} value={model}>{model}</option>)}
           </select>
         </Field>
         <Button className="mt-3" variant="ghost" disabled={busy} onClick={() => void ping()}>
-          {busy ? "Testing" : "Test Grok"}
+          {busy ? "Testing" : `Test ${selectedProvider.name}`}
         </Button>
         {test ? <p className="mt-2 text-sm">{test}</p> : null}
-        <p className="mt-2 text-sm text-muted">
-          Other providers are resumed through HANDOFF.md. Their keys stay in Termux and are not typed here.
-        </p>
+        {isNativeTermuxAvailable() ? (
+          <div className="mt-3 grid gap-2">
+            <Field label={`${selectedProvider.name} API key (saved only in Termux)`}>
+              <input className={inputClass} type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="Paste API key" />
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="ghost" disabled={busy || !apiKey.trim()} onClick={async () => {
+                setBusy(true); setKeyStatus("");
+                try {
+                  const result = await TermuxBridge.run({ operation: "keys-set", provider: activeProvider, stdin: apiKey.trim() + "\n" });
+                  if (result.exitCode !== 0) throw new Error(result.stderr || "Save failed");
+                  setApiKey(""); setKeyStatus(`${selectedProvider.name} key saved on this phone.`);
+                } catch (e) { setKeyStatus(e instanceof Error ? e.message : "Save failed"); }
+                finally { setBusy(false); }
+              }}>Save key to phone</Button>
+              <Button variant="quiet" disabled={busy} onClick={async () => {
+                setBusy(true); setKeyStatus("");
+                try {
+                  const result = await TermuxBridge.run({ operation: "keys-remove", provider: activeProvider });
+                  if (result.exitCode !== 0) throw new Error(result.stderr || "Remove failed");
+                  setKeyStatus("Key removed from this phone.");
+                } catch (e) { setKeyStatus(e instanceof Error ? e.message : "Remove failed"); }
+                finally { setBusy(false); }
+              }}>Remove key</Button>
+            </div>
+            {keyStatus ? <p className="text-sm">{keyStatus}</p> : null}
+          </div>
+        ) : <p className="mt-2 text-sm text-muted">Provider keys are stored locally in Termux, never in Vercel.</p>}
       </div>
       <ul className="grid gap-3">
         {AI_PROVIDERS.filter((item) => item.id !== "custom").map((provider) => (
@@ -253,7 +325,7 @@ function Models() {
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="font-medium">{provider.name}</h2>
               <span className="font-mono text-xs text-muted">
-                {provider.id === "xai" ? "Routed here" : "Key not stored"}
+                {isNativeTermuxAvailable() ? "Phone key storage" : provider.id === "xai" ? "Server fallback" : "Android required"}
               </span>
             </div>
             <p className="mt-1 text-sm text-muted">{provider.note}</p>
