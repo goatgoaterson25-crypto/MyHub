@@ -1,3 +1,4 @@
+import { ProDeveloperPanel } from "./pro-developer-panel";
 import { useEffect, useState, useRef } from "react";
 import { AI_PROVIDERS, providerById } from "@/lib/ai/providers";
 import { DEPLOY_TARGETS } from "@/lib/deploy-targets";
@@ -210,6 +211,7 @@ function TermuxConnection() {
           title="Hold for one second to copy all output"
         >{output}</pre>
       ) : null}
+      <ProDeveloperPanel />
     </article>
   );
 }

@@ -21,9 +21,11 @@ type HubState = {
   lastSync: string | null;
   projects: Project[];
   customProviders: CustomProvider[];
+  activeProvider: string;
   activeModel: string;
   setHydrated: (value: boolean) => void;
   setOwner: (owner: string) => void;
+  setActiveProvider: (provider: string) => void;
   setActiveModel: (model: string) => void;
   mergeRepos: (repos: RemoteRepo[], owner: string) => void;
   addRepo: (repo: RemoteRepo) => void;
@@ -74,9 +76,11 @@ export const useHubStore = create<HubState>()(
       lastSync: null,
       projects: PUBLIC_INDEX.map(toProject),
       customProviders: [],
+      activeProvider: "xai",
       activeModel: "grok-4.5",
       setHydrated: (hydrated) => set({ hydrated }),
       setOwner: (owner) => set({ owner }),
+      setActiveProvider: (activeProvider) => set({ activeProvider }),
       setActiveModel: (activeModel) => set({ activeModel }),
       mergeRepos: (repos, owner) =>
         set((state) => {
@@ -221,6 +225,7 @@ export const useHubStore = create<HubState>()(
         lastSync: state.lastSync,
         projects: state.projects,
         customProviders: state.customProviders,
+        activeProvider: state.activeProvider,
         activeModel: state.activeModel,
       }),
     },

@@ -12,11 +12,19 @@ export type TermuxResult = {
   exitCode: number;
 };
 
+export type TermuxOperation =
+  | "status" | "env" | "brief" | "backup" | "new"
+  | "shell" | "keys-list" | "keys-set" | "keys-remove" | "ai-call";
+
 type TermuxPlugin = {
   getStatus(): Promise<TermuxStatus>;
   run(options: {
-    operation: "status" | "env" | "brief" | "backup" | "new";
+    operation: TermuxOperation;
     name?: string;
+    command?: string;
+    provider?: string;
+    model?: string;
+    stdin?: string;
   }): Promise<TermuxResult>;
 };
 

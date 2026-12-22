@@ -55,6 +55,12 @@ if [ ! -f "$HOME/myhub/.gitignore" ]; then
   printf '.env\n' > "$HOME/myhub/.gitignore"
 fi
 
+if [ -f "$HOME/myhub-pro/scripts/myhub-cli.mjs" ]; then
+  bash "$HOME/myhub-pro/scripts/install-termux-cli.sh"
+else
+  echo "After placing the MyHub Pro project in ~/myhub-pro, run: bash ~/myhub-pro/scripts/install-termux-cli.sh"
+fi
+
 echo "MyHub env is ready at ~/myhub/.env"
 echo "Next, in this Termux session: gh auth login"
 echo "Then: npx vercel login"

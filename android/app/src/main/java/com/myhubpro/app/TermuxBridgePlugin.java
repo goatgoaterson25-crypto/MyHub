@@ -37,15 +37,48 @@ public class TermuxBridgePlugin extends Plugin {
     public void run(PluginCall call) {
         String operation = call.getString("operation", "");
         String name = call.getString("name", "");
+        String command = call.getString("command", "").trim();
         String[] args;
+        String executable = CLI;
 
         switch (operation) {
+            case "shell":
+                if (command.isEmpty() || command.length() > 16000) {
+                    call.reject("Enter a command (maximum 16000 characters).");
+                    return;
+                }
+                executable = "/data/data/com.termux/files/usr/bin/bash";
+                args = new String[]{"-lc", command};
+                break;
             case "status":
             case "env":
             case "brief":
             case "backup":
                 args = new String[]{operation};
                 break;
+            case "keys-list":
+                args = new String[]{"keys", "list"};
+                break;
+            case "keys-set":
+            case "keys-remove":
+            case "ai-call": {
+                String provider = call.getString("provider", "");
+                String model = call.getString("model", "");
+                if (!provider.matches("[A-Za-z0-9._-]{1,60}")) {
+                    call.reject("Invalid provider.");
+                    return;
+                }
+                if (operation.equals("keys-set")) args = new String[]{"keys", "set", provider};
+                else if (operation.equals("keys-remove")) args = new String[]{"keys", "remove", provider};
+                else {
+                    if (model.isEmpty() || model.length() > 180) {
+                        call.reject("Invalid model.");
+                        return;
+                    }
+                    args = new String[]{"ai-call", provider, model};
+                }
+                break;
+            }
             case "new":
                 if (!name.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,49}")) {
                     call.reject("Use a project name containing only letters, numbers, dots, dashes or underscores.");
@@ -73,8 +106,10 @@ public class TermuxBridgePlugin extends Plugin {
 
         Intent intent = new Intent("com.termux.RUN_COMMAND");
         intent.setClassName(TERMUX, "com.termux.app.RunCommandService");
-        intent.putExtra("com.termux.RUN_COMMAND_PATH", CLI);
+        intent.putExtra("com.termux.RUN_COMMAND_PATH", executable);
         intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", args);
+        String stdin = call.getString("stdin", null);
+        if (stdin != null) intent.putExtra("com.termux.RUN_COMMAND_STDIN", stdin);
         intent.putExtra("com.termux.RUN_COMMAND_WORKDIR",
             "/data/data/com.termux/files/home");
         intent.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
